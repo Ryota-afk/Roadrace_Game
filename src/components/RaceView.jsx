@@ -15,7 +15,7 @@ import { buildDecisions, composeCard } from "../domain/shared/raceDecisions.js";
 import { LEGS_SPENT_ENERGY } from "../domain/shared/moveEdge.js";
 import { logEvent } from "../dev/telemetry.js";
 import { groupAt, interpFrac, modeAt, modeStreakAt, nextPullerAt, slotAt, tagAt } from "../domain/shared/raceViewModel.js";
-import { computeRaceGroups, groupLabelFor } from "../domain/shared/raceGroups.js";
+import { computeRaceGroups, computeMyStanding, formatStandingTail } from "../domain/shared/raceGroups.js";
 import {
   ATTACK_EXAGGERATION, ATTACK_VISUAL_TICKS, CINEMATIC_TIME_RATIO, DROP_EXTRA_DX_RATIO, DROP_EXTRA_LANE,
   DROP_TRANSITION_TICKS, ELONGATION_BY_SEG, FINAL_SEG_TIME_RATIO, LAUNCH_TIME_RATIO, LEAD_GROUP_FRAC,
@@ -389,7 +389,10 @@ export function RaceView({ sim, onFinish }) {
             }
             const card = composeCard(d.kind, focusR.e, ctx);
             // v46(#27): 一手の威力が残脚で決まるようになったため、判断の material として残脚を渡す
-            decisionRef.current = { id: d.id, kind: d.kind, fromTick, energy: ctx.energy, ...card };
+            // 第103弾#34(devlog/wave103.md): 勝負所カードにはその瞬間の順位を固定して渡す
+            // （カード表示中は時計が止まる）。シーズンモード（操作する選手なし）は渡さない。
+            const standing = d.kind === "finale" && hasAvatar ? computeMyStanding(riders, isAvatar, rt) : null;
+            decisionRef.current = { id: d.id, kind: d.kind, fromTick, energy: ctx.energy, ...(standing ? { standing } : {}), ...card };
             pausedRef.current = true;
             setDecision(decisionRef.current);
             logEvent("decision_shown", { kind: d.kind, choices: card.choices.map(c => c.move) });
@@ -606,11 +609,12 @@ export function RaceView({ sim, onFinish }) {
         // 居場所（どの集団か）を出す。順位表(top)と同じsorted/paceFracPerSecから作るため、
         // 同じ瞬間の値として整合する。myGroupLabelはこの瞬間のridersの集団構成（riders。
         // stateのridersUiではなく、このtick内で確定した最新のgid/fracを使う）から取る。
-        const myIdx = hasAvatar ? sorted.findIndex(r => isAvatar(r.e)) : -1;
-        const myRank = myIdx >= 0 ? myIdx + 1 : null;
-        const myGap = myIdx > 0 ? (leadFracNow - sorted[myIdx].frac) / Math.max(1e-6, paceFracPerSec) : (myIdx === 0 ? 0 : null);
-        const myDone = myIdx >= 0 ? rt >= sorted[myIdx].e.finishTime : false;
-        const myGroupLabel = myIdx >= 0 ? groupLabelFor(riders, sorted[myIdx].gid) : null;
+        // 第103弾#34(devlog/wave103.md): 計算はraceGroups.jsのcomputeMyStandingへ抽出（勝負所カードと共有）
+        const st = hasAvatar ? computeMyStanding(riders, isAvatar, rt) : null;
+        const myRank = st ? st.rank : null;
+        const myGap = st ? st.gap : null;
+        const myDone = st ? st.done : false;
+        const myGroupLabel = st ? st.groupLabel : null;
         let segLabel = course.segs[course.segs.length - 1].label;
         let segTypeNow = course.segs[course.segs.length - 1].type;
         for (let j = 0; j < course.segs.length; j++) { if (leadFrac <= course.cumFrac[j] + 1e-6) { segLabel = course.segs[j].label; segTypeNow = course.segs[j].type; break; } }
@@ -754,17 +758,13 @@ export function RaceView({ sim, onFinish }) {
           自分が何位でどの集団にいるかが画面のどこにも出ていなかった実測への対応。
           順位表(hud.top)と同じ300ms周期のsorted/paceFracPerSecから作るため値は整合する。
           シーズンモード（hasAvatar===false）では出さない。 */}
-      {hasAvatar && !cinematic && hud.myRank != null && (
+      {hasAvatar && !cinematic && !decision && hud.myRank != null && (
         <div style={{ background: T.color.surface, padding: `${T.space.sm}px ${T.space.md}px`, display: "flex", alignItems: "baseline", gap: T.space.sm }}>
           <span style={{ fontFamily: FONT_DOT, fontSize: T.size.caption, color: T.color.sub, flex: "none" }}>あなた</span>
           <span style={{ fontFamily: FONT_DOT, fontSize: T.size.head, color: T.color.accent, flex: "none" }}>{hud.myRank}位</span>
           <span style={{ fontFamily: FONT_DOT, fontSize: T.size.caption, color: T.color.sub, flex: "none" }}>/ {hud.myField}人</span>
           <span style={{ fontFamily: FONT_DOT, fontSize: T.size.caption, color: T.color.sub, flex: 1, textAlign: "right" }}>
-            {hud.myDone
-              ? "ゴール"
-              : hud.myRank === 1
-                ? `先頭${hud.myGroupLabel ? `　${hud.myGroupLabel.t}${hud.myGroupLabel.t === "独走" ? "中" : "内"}` : ""}`
-                : `先頭と ${fmtGap(hud.myGap)}${hud.myGroupLabel ? `　${hud.myGroupLabel.t}${hud.myGroupLabel.t === "独走" ? "中" : "内"}` : ""}`}
+            {formatStandingTail({ rank: hud.myRank, gap: hud.myGap, done: hud.myDone, groupLabel: hud.myGroupLabel })}
           </span>
         </div>
       )}

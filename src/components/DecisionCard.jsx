@@ -7,6 +7,7 @@
 // 代わりに残量の小さなバーを添え、鈍っているが押せることを示す。
 import React from "react";
 import { FONT_DOT, RAINBOW_STOPS, T } from "../data/theme.js";
+import { formatStandingTail } from "../domain/shared/raceGroups.js";
 import { moveEdge, LEGS_SPENT_ENERGY } from "../domain/shared/moveEdge.js";
 
 // 「脚の残り」の4段階（十分／やや消耗／苦しい／限界）。LegsBarと選択肢の残量バーの
@@ -121,7 +122,16 @@ export function DecisionCard({ decision, focusName, resimBusy, onChoose }) {
   return (
     <div key={decision.id} style={{ background: T.color.surface, padding: `${T.space.md}px ${T.space.lg}px` }}>
       <div style={{ fontFamily: FONT_DOT, fontSize: T.size.head, color: T.color.accent }}>{decision.title}</div>
-      <div style={{ fontSize: T.size.caption, color: T.color.sub, marginTop: 2, marginBottom: T.space.sm }}>{decision.sub}{focusName ? `　—　${focusName}` : ""}</div>
+      {/* 第103弾#34(devlog/wave103.md): 勝負所カードは毎回同じ補足文の代わりに、その瞬間の順位行（帯と同じ中身・同じ級数）を出す */}
+      {decision.standing ? (
+        <div style={{ display: "flex", alignItems: "baseline", gap: T.space.sm, marginTop: 2, marginBottom: T.space.sm }}>
+          <span style={{ fontFamily: FONT_DOT, fontSize: T.size.head, color: T.color.accent, flex: "none" }}>{decision.standing.rank}位</span>
+          <span style={{ fontFamily: FONT_DOT, fontSize: T.size.caption, color: T.color.sub, flex: "none" }}>/ {decision.standing.field}人</span>
+          <span style={{ fontFamily: FONT_DOT, fontSize: T.size.caption, color: T.color.sub, flex: 1, textAlign: "right" }}>{formatStandingTail(decision.standing)}</span>
+        </div>
+      ) : (
+        <div style={{ fontSize: T.size.caption, color: T.color.sub, marginTop: 2, marginBottom: T.space.sm }}>{decision.sub}{focusName ? `　—　${focusName}` : ""}</div>
+      )}
       <LegsBar energy={decision.energy} />
       <CardRows choices={decision.choices} energy={decision.energy} disabled={resimBusy} onChoose={onChoose} />
       {resimBusy && <div style={{ fontSize: T.size.caption, color: T.color.accent, marginTop: T.space.sm }}>結果を計算しています…</div>}
