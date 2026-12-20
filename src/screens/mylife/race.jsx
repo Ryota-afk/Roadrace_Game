@@ -5,11 +5,13 @@ import React from "react";
 import { RaceErrorBoundary, RaceView } from "../../components/RaceView.jsx";
 import { StartListPanel } from "../../components/panels.jsx";
 import { fmtTime } from "../../core/core.js";
-import { TYPES } from "../../data/abilities.js";
+import { AB_KEYS, AB_LABEL, TYPES } from "../../data/abilities.js";
 import { FONT_DOT, T } from "../../data/theme.js";
 import { Item, PickHead, PickNote, PickRow, PrimaryBtn, QuietBtn, Screen, Section, TypeChip } from "../../components/kit.jsx";
+import { mlGrowthCapFor } from "../../logic/support.js";
+import { raceExpDeltas, raceExpKeysOf } from "../../domain/shared/raceExp.js";
 import {
-  INTENSITY_LABEL, INTENSITY_VIT, mlIntensityCanAfford, mlIntensityStake, mlIntensityTargetLabel,
+  INTENSITY_GROWTH_MUL, INTENSITY_LABEL, INTENSITY_VIT, mlIntensityCanAfford, mlIntensityStake, mlIntensityTargetLabel,
 } from "../../domain/mylife/intensity.js";
 
 function resultTitle(rank) {
@@ -27,6 +29,34 @@ const ResultHero = ({ eyebrow, raceName, rank, total, timeStr }) => (
     <div style={{ fontSize: T.size.head, color: rank === 1 ? T.color.good : T.color.text, marginTop: T.space.sm }}>{resultTitle(rank)}</div>
     {timeStr && <div style={{ fontSize: T.size.caption, color: T.color.sub, marginTop: T.space.sm }}>{timeStr}</div>}
   </div>
+);
+
+// 第102弾(devlog/wave102.md): 「この一戦で伸びた能力」。1行＝能力名と伸び幅／高さ8pxのバー／
+// 現在値と上限。バーは地(sunken)・到達分(sub)・増分(good)・上限の目印(accent・2px)。
+// 目盛りの右端trackMaxは表示する全行で共通（行ごとに変えると行間で比較できなくなる）。
+const ExpGainRows = ({ rows, trackMax }) => (
+  <>
+    {rows.map((r, i) => {
+      const pct = (v) => `${(v / trackMax) * 100}%`;
+      const over = r.after > r.cap;
+      return (
+        <div key={r.key} style={{ padding: `${T.space.sm}px 0`, borderTop: i === 0 ? "none" : `1px solid ${T.color.rule}` }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: T.space.sm }}>
+            <span style={{ color: T.color.sub, fontSize: T.size.caption }}>{AB_LABEL[r.key]}</span>
+            <span style={{ color: T.color.good, fontSize: T.size.caption, fontVariantNumeric: "tabular-nums" }}>+{r.delta.toFixed(1)}</span>
+          </div>
+          <div style={{ position: "relative", height: 8, background: T.color.sunken, margin: `${T.space.xs}px 0` }}>
+            <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: pct(r.before), background: T.color.sub }} />
+            <div style={{ position: "absolute", left: pct(r.before), top: 0, bottom: 0, width: `max(5px, ${pct(r.delta)})`, background: T.color.good }} />
+            {r.cap < trackMax && <div style={{ position: "absolute", left: pct(r.cap), top: 0, bottom: 0, width: 2, background: T.color.accent }} />}
+          </div>
+          <div style={{ fontSize: T.size.caption, color: T.color.sub, fontVariantNumeric: "tabular-nums" }}>
+            {r.after.toFixed(1)}　{over ? `上限 ${Math.round(r.cap)}（超過 +${(r.after - r.cap).toFixed(1)}）` : `上限 ${Math.round(r.cap)}（残り ${Math.round(r.cap - r.after)}）`}
+          </div>
+        </div>
+      );
+    })}
+  </>
 );
 
 // 話者を色ではなく面の濃淡と寄せだけで分ける吹き出し（相手＝surface・左寄せ／自分＝surfaceUp・右寄せ）
@@ -198,49 +228,76 @@ export function renderMyLifeRaceScreens(ctx) {
     const beatForecast = forecast && rank < forecast.rank - 1;
     const worldRankUp = worldRank != null && worldRankPrev != null && worldRank < worldRankPrev;
     const hasAmbitionOrDirective = ambitionCleared || directive || natRole || assistOutcome;
+    // 第102弾(devlog/wave102.md): 出走経験の伸びを描画時に計算する。結果確定時に保存すると、
+    // 目標達成の全能力+n（applyAmbitionReward）が重なった回だけ実適用とズレるため、月送りが
+    // 読むのと同じml.playerから、月送りと同じ関数（raceExpDeltas）で求める。
+    const expCtx = {
+      raceExpKeys: raceExpKeysOf(ml.result && ml.result.course), raceGrade: race.grade, flags: ml.flags || {},
+      intensity: bet ? bet.level : 0, betSuccess: bet ? bet.success : false,
+      capFor: (k) => mlGrowthCapFor(ml.year, ml.player, ml, k),
+      intensityTables: { growthMul: INTENSITY_GROWTH_MUL, vit: INTENSITY_VIT },
+    };
+    const { deltas: expDeltas, vitalityLoss } = raceExpDeltas(ml.player, expCtx);
+    const gainRows = AB_KEYS.filter(k => (expDeltas[k] || 0) >= 0.05).map(k => ({
+      key: k, delta: expDeltas[k], before: ml.player[k], after: ml.player[k] + expDeltas[k], cap: expCtx.capFor(k),
+    }));
+    const trackMax = Math.max(100, ...gainRows.map(r => Math.max(r.cap, r.after)));
+    const vitBefore = Math.round(ml.player.vitality ?? 100);
+    const vitAfter = Math.max(0, Math.round((ml.player.vitality ?? 100) - vitalityLoss));
+    // 成果セクションの先頭行だけ区切り線を省く（0の行を出さないため先頭が固定でない）
+    let firstRow = true;
+    const isFirst = () => { const f = firstRow; firstRow = false; return f; };
 
     return mlWrap(
       <Screen>
         <ResultHero eyebrow={eyebrow} raceName={race.name} rank={rank} total={total} timeStr={timeStr} />
 
         <Section title="この一戦の成果">
-          <Item first label="獲得ポイント" value={`+${pts}pt`} valueColor={T.color.accent} />
-          <Item label="賞金" value={`+${prize}万円`} valueColor={T.color.accent} />
+          {pts > 0 && <Item first={isFirst()} label="獲得ポイント" value={`+${pts}pt`} valueColor={T.color.accent} />}
+          {prize > 0 && <Item first={isFirst()} label="賞金" value={`+${prize}万円`} valueColor={T.color.accent} />}
           {forecast && (
             // 第60弾(devlog/wave60.md): 「下馬評」「無印」は競馬用語。事前の順位予想として言い直す。
-            <Item label="事前予想" value={`${forecast.rank}番手`}
+            <Item first={isFirst()} label="事前予想" value={`${forecast.rank}番手`}
               detail={`実際は${rank}位${beatForecast ? "——予想を上回る快走" : rank > forecast.rank ? "——予想に届かず" : ""}`}
-              detailColor={beatForecast ? T.color.good : rank > forecast.rank ? T.color.bad : T.color.sub} />
+              detailColor={rank > forecast.rank ? T.color.bad : T.color.sub} />
           )}
           {bet && (
             // 第99弾(devlog/wave99.md): 「本気度」の答え合わせ。賭け金は成否によらず既に引かれている
             // （moneyへ反映済み）ので、ここでは結果とその額だけを一文で示す。
-            <Item label="本気度" value={bet.success ? "成功" : "届かず"} valueColor={bet.success ? T.color.good : T.color.bad}
+            <Item first={isFirst()} label="本気度" value={bet.success ? "成功" : "届かず"} valueColor={bet.success ? T.color.good : T.color.bad}
               detail={bet.success
                 ? `${bet.targetLabel}を懸けた走りが実った——名声と経験が大きく伸びた（−${bet.stake}万円）`
                 : `懸けた走りは届かなかった（−${bet.stake}万円）`}
               detailColor={bet.success ? T.color.good : T.color.sub} />
           )}
           {popGain > 0 && (
-            <Item label="人気度" value={`+${popGain}`} valueColor={T.color.accent}
+            <Item first={isFirst()} label="人気度" value={`+${popGain}`} valueColor={T.color.accent}
               detail={popBonus > 0 ? `個人スポンサー契約ボーナス +${popBonus}万円` : null} detailColor={T.color.accent} />
           )}
-          {courseRecord && courseRecord.isNew && (
+          {courseRecord && courseRecord.isNew && courseRecord.isPlayer && (
             // 第60弾: 内部指標(speed)の生値ではなく、誰でも読めるタイムを表示する
-            <Item label={`${courseRecord.kind} コースレコード`} value={fmtTime(courseRecord.timeSec)}
-              valueColor={courseRecord.isPlayer ? T.color.good : T.color.text}
-              detail={courseRecord.isPlayer ? "あなたが樹立" : `${courseRecord.holder}が樹立`}
-              detailColor={courseRecord.isPlayer ? T.color.good : T.color.sub} />
+            // 第102弾: 他人の記録更新は自分の成果ではないので出さない（自分が樹立した回だけ）
+            <Item first={isFirst()} label={`${courseRecord.kind} コースレコード`} value={fmtTime(courseRecord.timeSec)}
+              valueColor={T.color.good} detail="あなたが樹立" detailColor={T.color.good} />
           )}
           {worldRank != null && (
             // 第60弾: 初めてランキングに載った回はworldRankPrevがnullになり「—位から後退」という
             // 矛盾した表示になっていた（ptは+1なのに「後退」）。初掲載は専用の文言にする。
-            <Item label="世界ランキング" value={`${worldRank}位`} valueColor={worldRankUp ? T.color.good : T.color.text}
+            // 第102弾: 初掲載（キャリアで1回だけ）は良い知らせなのでgoodにする。
+            <Item first={isFirst()} label="世界ランキング" value={`${worldRank}位`} valueColor={worldRankUp || worldRankPrev == null ? T.color.good : T.color.text}
               detail={worldRankPrev == null ? `初めてランキングに載った——ランキングpt +${wpGain}`
                 : `${worldRankPrev}位から${worldRankUp ? "上昇" : "後退"}——ランキングpt +${wpGain}`}
-              detailColor={worldRankUp ? T.color.good : T.color.sub} />
+              detailColor={worldRankUp || worldRankPrev == null ? T.color.good : T.color.sub} />
           )}
+          {/* 活力の消耗は悪い結果ではなく代償なのでbadを使わない。成果セクションの最終行 */}
+          <Item first={isFirst()} label="活力" value={`−${vitBefore - vitAfter}`} detail={`${vitBefore} → ${vitAfter}`} />
         </Section>
+
+        {gainRows.length > 0 && (
+          <Section title="この一戦で伸びた能力">
+            <ExpGainRows rows={gainRows} trackMax={trackMax} />
+          </Section>
+        )}
 
         {hasAmbitionOrDirective && (
           <Section title="評価">

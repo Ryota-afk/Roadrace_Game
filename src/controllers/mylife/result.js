@@ -10,7 +10,7 @@ import { MONTHS } from "../../data/course.js";
 import { CLASSES } from "../../data/progression.js";
 import { ML_TACTICS, buildMyLifeSim, mlAmbitionCleared } from "../../state/state.js";
 import {
-  GRADE_MUL, MANAGER_DIRECTIVES, PRIZES, PTS, applyAmbitionReward, computeWorldRank,
+  GRADE_MUL, MANAGER_DIRECTIVES, ML_FINISH_PAY, PRIZES, PTS, applyAmbitionReward, computeWorldRank,
   mlCurrentAmbition, mlNewspaper, mlUpdateRiderStats, peekCourseRecord, raceForecast, rivalDialogue,
   rivalDrama, rivalMeetingHeat, rivalScene, worldPointsForFinish,
 } from "../../logic/support.js";
@@ -45,7 +45,12 @@ export function mlRaceFinish(s) {
   const breakawayChosen = !!(ML_TACTICS[s.tactic] && ML_TACTICS[s.tactic].playerBreakaway);
   const fulfilled = assistChosen ? true : ((directive && typeof directive.check === "function") ? directive.check(me.rank, sim.ranked.length) : false);
   const evalDelta = assistChosen ? 3 : (directive ? (fulfilled ? directive.evalGain : -directive.evalPenalty) : 0);
-  const prize = Math.round((PRIZES[me.rank - 1] || 0) * (0.4 + s.classIdx * 0.25));
+  // 第102弾(devlog/wave102.md): 賞金表の圏外でも完走手当を払う（従来は0＝11位以下は無給で、
+  // チームTT・シーズン側の「圏外も最低1」と食い違っていた）。着順への賞金ではなく出走への手当なので
+  // クラス倍率は掛けない（掛けるとB1で0に戻る）。値はML_FINISH_PAYの注釈を参照
+  const prize = me.rank <= PRIZES.length
+    ? Math.round(PRIZES[me.rank - 1] * (0.4 + s.classIdx * 0.25))
+    : ML_FINISH_PAY[race.grade];
   // v15: このレースにライバルが出走していれば、着順を比較して通算のライバル戦績を更新する
   const rivalEntrant = sim.ranked.find(e => e.isRival);
   // v26: 複数ライバル制。2人目の好敵手も同様に戦績を追跡する
