@@ -304,3 +304,171 @@ pts・賞金・予想・人気度・コースレコード・世界ランキン�
 
 ⚠️実装時の注意（どちらを選んでも）：能力値は上限を超えうる（`addAb`はクランプしない。
 TODO「やらないと決めたこと」に明記）。⚠️**バーは値>100・上限=100の場合を必ず定義すること**。
+
+## 決定（ユーザー選択）：**変種C**（0〜100の位置バー＋上限マーカー）
+
+---
+
+# 実装仕様（②-i＋②-ii・ここから実装フェーズ）
+
+## ②-i-1　純関数 `raceExpDeltas` の抽出
+
+**新規**：`src/domain/shared/raceExp.js`（JSXをimportしない＝Node単体テスト可能・§5）
+
+```js
+export function raceExpKeysOf(course)            // month.js:231-232 の SEG_AB 導出をそのまま移す
+export function raceExpDeltas(player, ctx)       // → { deltas: {abKey: +x}, vitalityLoss: n }
+```
+
+`ctx` が必要とするもの（すべて結果画面の時点で揃っている）：
+`{ year, mlState, raceExpKeys, raceGrade, flags, intensity, betSuccess }`
+
+中身は `controllers/mylife/month.js:96` の式をそのまま移植する（値を1つも変えない）：
+
+```
+vitMul      = 0.55 + 0.45 * min(1, max(0, player.vitality) / 70)
+spongeMul   = hasAbility("sponge") ? tierValue(1.25, 1.35, badgeTier) : 1
+mentorMul   = (flags.mentorActive ? 1.15 : 1) * (genius_sp && age<=25 ? 1.15 : 1)
+              * spongeMul * vitMul * betGrowthMul
+amount(k)   = 1.0 * GRADE_MUL[grade] * mentorMul * max(0.2, ph.gain)
+              * POW[growthPow].mul * persMul(player, k)
+deltas[k]   = amount(k) * growthFactor(player[k], capFor(k), player.breakthrough ?? 50)
+vitalityLoss= (5 + grade*2) + INTENSITY_VIT[intensity]
+```
+
+**`month.js` 側の置き換え**（挙動を変えない・ここが唯一の適用点であり続ける）：
+
+```js
+const { deltas, vitalityLoss } = raceExpDeltas(player, ctx);
+Object.keys(deltas).forEach(k => { player[k] += deltas[k]; });
+player.vitality = Math.max(0, player.vitality - vitalityLoss);
+```
+
+`addAb`は各キー独立（`growthFactor`が読むのは同じkの値だけ）なので、forEachを
+分解しても結果は一致する。活力の減算は従来どおり成長計算の**後**。
+
+## ②-i-2　表示は結果画面で「その場で」計算する
+
+`resultInfo`にフィールドを足さない。結果画面の描画時に `raceExpDeltas(ml.player, …)`
+を呼ぶ（screens → domain は下向きなので§5に適合）。
+
+**理由**：`applyAmbitionReward`に`reward.ab`（全能力+n）があり、これは`mlRaceFinish`の
+中で`player`を書き換える。結果確定の瞬間に計算して保存すると、目標達成が重なった回だけ
+表示と実適用がズレる。描画時に計算すれば`ml.player`は月送りが読むのと同一の状態になる。
+
+## ②-i-3　変種Cの描画仕様
+
+セクション名は**「この一戦で伸びた能力」**（モックと同一）。`評価`セクションの直前に置く。
+
+行は伸びた能力ごとに1行。上段＝能力名（`sub`）と `+2.4`（`good`）、中段＝高さ8pxのバー、
+下段＝`56.4　上限 100（残り 44）`（`caption`／`sub`）。
+
+バーの構成：
+- 地＝`sunken`
+- 到達分＝`sub`、幅 `before / trackMax * 100`%
+- 増分＝`good`、幅 `max(5px, delta / trackMax * BAR_W)`（最小5pxは伸びが細すぎて
+  消えるのを防ぐため。比率に正直でなくなる点は承知のうえ）
+- 上限マーカー＝`accent`の2px、`left: cap / trackMax * 100`%
+
+**`trackMax`は表示する全行で共通**に `max(100, 各行のcapと値の最大)` とする。
+行ごとに目盛りが変わると行間で比較できなくなるため。
+
+### 空・境界の状態（4件とも定義）
+
+| 状態 | 挙動 |
+|---|---|
+| `delta < 0.05`（+0.0と表示される） | その行を出さない |
+| 伸びた能力が1つも無い | セクションごと出さない（説明文は置かない・§7） |
+| `cap >= trackMax`（上限が目盛り右端と重なる） | マーカーを描かない。下段の文言は出す |
+| `value > cap`（`addAb`はクランプしない） | 下段を `上限 78（超過 +2.3）` に差し替え、残りは出さない |
+
+活力の消耗は**「この一戦の成果」の最終行**に置く（独立セクションにしない）：
+ラベル`活力`／値`−11`（色は`text`。costであって悪い結果ではないので`bad`は使わない）／
+detail `100 → 89`。
+
+### 縦線禁止（§8）との関係
+
+上限マーカーは2pxの垂直な線である。§8は装飾・区切りの縦線を禁じ、「図形そのものの
+縦成分（バーの端）」は対象外としている。マーカーはバー自身の目盛りでありデータなので
+対象外と解釈する。**この線が見えている状態のモックをユーザーが選択している**ため、
+本件は合意済みとして扱う。
+
+## ②-i-4　共通の修正4点（既出・変更なし）
+
+1. 値が0の行を出さない（`pts > 0 &&` / `prize > 0 &&`。人気度は既に`popGain > 0 &&`）
+2. 「予想を上回る快走」の`good`をやめ`sub`へ（86.1%出るため）
+3. 「初めてランキングに載った」を`good`へ（キャリアで1回だけ）
+4. 他人のコースレコードを出さない（`courseRecord.isPlayer`の回だけ）
+
+---
+
+# ②-ii：**設計の欠陥を発見したため式を差し替える**
+
+## 発見：`完走給 = round(BASE * GRADE_MUL)` は10位の賞金を追い越す
+
+マイライフの賞金式は**グレードを使わない**（`controllers/mylife/result.js:48`）：
+
+```
+prize = round(PRIZES[rank-1] * (0.4 + classIdx * 0.25))     // B1=0.4 / A=0.65 / PRO=0.9
+```
+
+B1の10位は `round(4 * 0.4) = 2万` しかない。一方 BASE=2 の完走給は ★3で4万・★4で5万。
+
+| | 10位の賞金 | 提案していた完走給(BASE=2) |
+|---|---|---|
+| B1 ★3 | **2万** | **4万** |
+| B1 ★4 | **2万** | **5万** |
+
+**11位のほうが10位より稼ぐ**。このまま実装してはいけない。
+
+## 原因の在り処：`|| 0` はマイライフの個人戦だけ
+
+```
+controllers/mylife/result.js:48    PRIZES[me.rank-1] || 0      ← ここだけ 0
+controllers/mylife/result.js:242   PRIZES[teamRank-1] || 1
+controllers/season/result.js:34    PRIZES[e.rank-1] || 1
+controllers/season/result.js:84    PRIZES[teamRank-1] || 1
+controllers/season/result.js:136   PRIZES[bestRank-1] || 1
+```
+
+5箇所中4箇所が `|| 1`（＝圏外にも最低1）で、個人戦だけが `|| 0`。
+チームTTは既に圏外でも `round(1 * 0.4 * 2.4) = 1万` を払っている。
+**「圏外は無給」は設計ではなく、1箇所だけの取りこぼしの可能性が高い。**
+
+ただし `|| 1` へ直すだけでは `round(1 * 0.4) = 0万` で、B1ではゼロのままになる
+（チームTTには×2.4があるから1万になっていた）。別の項が要る。
+
+## 差し替え後の式
+
+```js
+// data/economy.js
+export const ML_FINISH_PAY = { 1: 1, 2: 1, 3: 2, 4: 2 };   // 万円・グレード別
+
+// controllers/mylife/result.js
+const prize = me.rank <= PRIZES.length
+  ? Math.round(PRIZES[me.rank - 1] * (0.4 + s.classIdx * 0.25))
+  : ML_FINISH_PAY[race.grade];
+```
+
+- **クラス倍率を掛けない**。これは着順への賞金ではなく「出走して完走したことへの
+  手当」で、選手の階級ではなくレースの規模に比例する、という扱いにする。
+  掛けると B1 で `round(0.4)=0` に戻り、ゼロを消すという目的そのものが消える。
+- **値の上限は「B1の10位＝2万」で機械的に決まる**。1/1/2/2 は任意の数字ではなく、
+  追い越しが起きない最大値を各グレードに割り当てた結果。
+- B1★3・★4では10位と同額（2万）で並ぶが、10位は別に `1pt × GRADE_MUL` を得るので
+  報酬の総量では逆転しない。
+
+## 計測（§10・beforeは取得済み）
+
+| 指標 | before（8キャリア×3年・normal） |
+|---|---|
+| 3年間の賞金累計（中央値） | 約74万円 |
+| 総収入に占める賞金 | 約14% |
+| pts=0かつ賞金=0の割合 | 76.4% |
+
+afterで測る3点（前回と同じ）：**①賞金累計と総収入比**（1〜2万×年12戦なら年12〜24万増
+＝見込みではなく実測する）、**②恒久シンクの買い切り年**（TODO 31-Cの13.7年がどこまで
+前倒しになるか。15年キャリアで測る）、**③昇格年が動かないこと**（動かなかった事実も記録）。
+
+**この額（1〜2万）はゼロを消すだけで、手応えの主役にはならない。**
+手応えを作るのは②-iの側だという判断は変えていない。
