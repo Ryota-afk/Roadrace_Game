@@ -409,3 +409,32 @@ Sonnetのサブエージェントが実装、Opusがレビュー・実機確認�
 
 ⇒ スローを「最終区間」ではなく**「先頭の残り距離が4km以下」**で効かせれば、典型的なレース
 （最終区間4km）は今と全く同じテンポのまま、20kmのレースだけが変わる。
+
+## 決定（ユーザー選択）：**残り4kmから**
+
+## 実装仕様（#41）
+
+対象は`src/components/RaceView.jsx`と`src/components/race/raceViewConstants.js`のみ。sim・判断カード・
+カメラの寄り（`finalSegRef`による`SPRINT_MIN_VIEW_FRAC`や先頭集団への絞り込み）・ゴール前演出は変えない。
+⚠️**`finalSegRef`の意味は変えない**（カードの発火条件・カメラ・演出開始が依存しているため）。
+新しい印を1つ足し、スローと実況だけをそちらへ移す。
+
+1. `raceViewConstants.js`に`export const SPRINT_SLOW_KM = 4;`（コメント：第103弾#41。最終区間は
+   テンプレート上4kmか20kmで、典型的なレースは4km＝この値なら典型的なレースのテンポは変わらない）
+2. `RaceView.jsx`に`sprintZoneRef = useRef(false)`。`tick()`内で`leadFrac`を求めた後
+   （フラムルージュ判定・最終区間突入判定の近く）に、次のどちらかで一度だけ`true`にする：
+   - `finalSegRef.current && (totalKm <= 0 || (1 - leadFrac) * totalKm <= SPRINT_SLOW_KM)`
+   - 最終区間突入が**時間ベースの判定**（`timeBasedFinal`）で起きたとき（位置が最終区間に届かない
+     遅いレースの救済。従来どおりその時点からスロー）
+3. 再生速度：`const baseSlow = finalSegRef.current ? zoomSlow : PRE_FINAL_PLAYBACK;` を
+   `const baseSlow = sprintZoneRef.current ? zoomSlow : PRE_FINAL_PLAYBACK;` に
+   （1フレーム遅れて効くのは許容。従来の`finalSegRef`も同じ構造）
+4. 実況「ラストスパート突入！」：最終区間突入の瞬間ではなく、`sprintZoneRef`が`true`になった瞬間に出す
+   （`until: now + 3000`は従来どおり）。最終区間突入の瞬間には何も出さない
+5. コメントを実態に合わせる（`PRE_FINAL_PLAYBACK`の説明の「最終区間より前」→「残り4kmより前」等）
+
+## 検証（Opusが行う）
+
+日光（最終区間が長い）と瀬戸内（4km）を×1・×4で`timeline103c.mjs`。before（第103弾方向1の後）：
+日光×1 111.6秒・×4 36.9秒／瀬戸内×1 90.0秒・×4 32.2秒。⚠️瀬戸内は変わらないこと、日光は短くなること。
+実況「ラストスパート突入！」が残り4km付近で出ること。
