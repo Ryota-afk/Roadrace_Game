@@ -196,3 +196,70 @@ simには触れない。判断カードはすべて残す。
 | `data/course.js:50` | 🎙 フィニッシュ！歓声が競技場を包む | フィニッシュ！歓声が沿道を包む（絵文字を撤去。ロードレースのゴールは競技場ではない） |
 | `RaceView.jsx:477` | フラムルージュ！残り1km、いよいよ勝負が動く | 残り{N}km、いよいよ勝負が動く（Nは実際の残り距離＝`(1−先頭の進捗)×コース全長km`、四捨五入） |
 | `RaceView.jsx:492` | ラストスパート突入！カメラをズームして追跡します | ラストスパート突入！（画面が自分の動きを説明しない） |
+
+## 決定（ユーザー選択）
+
+- 決定1：**案2（最終区間より前は0.5倍で一定）**
+- 決定2：提案どおり（演出のアニメーション終了＋1.5秒で「結果を見る」）
+- 決定3：**文言4件とも提案どおり**
+
+---
+
+# 実装仕様（方向1）
+
+対象は`src/components/RaceView.jsx`・`src/components/race/FinalSprintCinematic.jsx`・
+`src/components/race/raceViewConstants.js`・`src/data/course.js`のみ。**sim（`src/sim/`）・
+`raceDecisions.js`・結果処理には触れない。** `RaceView`はマイライフとシーズンの両方で使われるため、
+変更は両モードに同じく効く（意図どおり。同じ観戦画面の同じ不具合なので分けない）。
+
+## 1. 最終区間より前の再生速度を0.5倍で一定に
+
+`raceViewConstants.js`に定数を追加：
+
+```js
+// 第103弾(devlog/wave103.md): 最終区間より前の再生倍率。ズーム連動スローはカメラの寄りだけで
+// 決まりレース段階を見ないため、集団がまとまっているだけで序盤から0.31倍前後になっていた。
+export const PRE_FINAL_PLAYBACK = 0.5;
+```
+
+`RaceView.jsx`の`tick()`（現在`const slowFactor = Math.min(zoomSlow, beatSlow);`の箇所）を：
+
+```js
+const baseSlow = finalSegRef.current ? zoomSlow : PRE_FINAL_PLAYBACK;
+const slowFactor = Math.min(baseSlow, beatSlow);
+```
+
+- `zoomSlow`の式（`1 - 0.76 * zoomT`）は変えない。最終区間に入ってからだけ使う
+- 山場のスロー（`beatRef`：0.30／0.42／0.38）は`min`で従来どおり効く（いずれも0.5未満）
+- 速度チップ（×0.5〜×8）・既定の×1・スキップは変えない
+
+## 2. ゴール前演出の終了＋1.5秒で終える
+
+- `FinalSprintCinematic`に省略可能な`onDone`プロップを追加。アニメーションの経過`el`が
+  `t1 + t2 + 1.5`（秒）に初めて達したとき**1回だけ**呼ぶ（`useRef`で二重呼び出しを防ぐ）。
+  1.5秒は定数`CINE_HOLD_SEC = 1.5`としてファイル内に置く
+- `RaceView`は`cineDoneRef`（`useRef(false)`）を持ち、`onDone`で`true`にして`tickRef.current()`を呼ぶ
+- `tick()`の`if (skipRef.current) clock = PLAY_DUR;`を
+  `if (skipRef.current || cineDoneRef.current) clock = PLAY_DUR;`にする
+- 本体の時計が先に`PLAY_DUR`へ届いた場合（×8など）は従来どおり先に終わる（変更なし）
+- 演出が出ないレース（最終区間演出が発火しない場合）は従来どおり時計が`PLAY_DUR`に届いて終わる
+- 演出の長さ（`CINE_STRETCH = 1.4`・第44弾のユーザー指示）は変えない
+
+## 3. 文言4件
+
+| 場所 | 変更 |
+|---|---|
+| `RaceView.jsx`（現410行）`liveRef.current = { text: "フィーチャー選手がゴール、先頭集団表示に切替", … }` | **この代入1行だけ削除**。カメラを`lead`へ戻す処理は残す |
+| `data/course.js:50` `"🎙 フィニッシュ！歓声が競技場を包む"` | `"フィニッシュ！歓声が沿道を包む"` |
+| `RaceView.jsx`（現477行）フラムルージュの実況 | `` `残り${km}km、いよいよ勝負が動く` `` に。`km = Math.max(1, Math.round((1 - leadFrac) * totalKm))`、`totalKm = course.segs.reduce((a, s) => a + (s.dist \|\| 0), 0)`（周回コースもsegsに展開済み）。`totalKm`が0以下なら`"いよいよ勝負が動く"` |
+| `RaceView.jsx`（現492行）`"ラストスパート突入！カメラをズームして追跡します"` | `"ラストスパート突入！"` |
+
+コメントの`v39.3(演出): フラムルージュ（残り1km相当）`等、⚠️文言を前提にしたコメントも実態に合わせて直す。
+
+## 4. 検証（Opusが行う）
+
+- `npm run build`
+- 実ビルドで`scratchpad/timeline103c.mjs`を×1・×4、日光・瀬戸内で流し、全体時間・カード時刻・
+  演出開始から終了までを測る（before：×1で日光201.2〜201.9秒／瀬戸内196.6〜196.8秒、演出開始→終了70.7秒）
+- 演出が最後まで再生されてから「結果を見る」が出ること、カードが全部出ることをスクリーンショットで確認
+- 結果画面の着順が観戦の結果と一致すること（simに触れていないので変わらないはず）
