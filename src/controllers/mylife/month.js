@@ -3,10 +3,10 @@
 // ml.yearの変化を検知したApp()側のuseEffectが1回だけ実行する（詳細はDEVLOG §9参照）。
 import { ABILITIES, AB_KEYS, AB_LABEL, POW } from "../../data/abilities.js";
 import { CLASSES } from "../../data/progression.js";
-import { MONTHS, SEG_AB } from "../../data/course.js";
+import { MONTHS } from "../../data/course.js";
 import { ML_CARS, ML_HOUSES } from "../../data/gear.js";
 import { resolvePart } from "../../data/parts.js";
-import { badgeTier, mulberry, overall, hasAbility, tierValue } from "../../core/core.js";
+import { mulberry, overall, hasAbility } from "../../core/core.js";
 import { MYLIFE_TEAMS, ageWorldRosters, mlTeammatesFromRoster } from "../../state/state.js";
 import {
   GRADE_MUL, ML_AB_COACH_KEY, ML_COACH_MUL, ML_COACH_SALARY, ML_POP_DECAY, ML_PROTEGE_EVENTS, ML_SALARY_CAP, ML_SALARY_FLOOR,
@@ -17,6 +17,8 @@ import {
 import { mlGenRace, mlGenRaceCandidates } from "../../domain/mylife/race.js";
 import { loadMlLegends } from "../../breeding/breeding.js";
 import { pruneBonds } from "../../domain/mylife/bonds.js";
+import { INTENSITY_GROWTH_MUL, INTENSITY_VIT } from "../../domain/mylife/intensity.js";
+import { raceExpDeltas, raceExpKeysOf, vitalityGrowthMul } from "../../domain/shared/raceExp.js";
 
 // v14.2: 月次アクションを「レース／練習」の2択から拡張。練習・休養・イベントで
 // 選手への効果を出し分ける（順位・ポイント・賞金は既にmlRaceFinish側で反映済みのため
@@ -33,7 +35,7 @@ export function mlApplyMonthEffect(player0, mode, ctx) {
   // "伸びしろの芯・鮮度"。走り込むほど（特に格上レース）少しずつ減り、完全休養やオフで回復する。
   // 活力が高いほど成長が満額に近く、低いと伸びが鈍る＝「休ませて育てる」戦略性が生まれる。
   if (player.vitality == null) player.vitality = 100;
-  const vitMul = 0.55 + 0.45 * Math.min(1, Math.max(0, player.vitality) / 70); // 活力70+で満額、低いほど鈍化
+  const vitMul = vitalityGrowthMul(player.vitality); // 活力70+で満額、低いほど鈍化
   // v47(第7弾B): 疲労が高いまま練習・合宿を続けると、その月の伸びが鈍る（fatigue<=50は無影響、
   // 100で最大60%減）。合宿ローテを回し続けて疲労を溜めたままにする戦略への機会費用を作る
   // （詳細はDEVLOG §38参照）
@@ -76,21 +78,17 @@ export function mlApplyMonthEffect(player0, mode, ctx) {
     player.streak = (player.streak || 0) + 1;
     // v25: シーズンモード同様、出走した種目に応じた能力成長（出走経験）を追加。
     // 格上のレース（グレードが高い）ほど得るものが大きい
-    const raceExpKeys = (ctx && ctx.raceExpKeys) || [];
+    // 第102弾(devlog/wave102.md): 出走経験の式はdomain/shared/raceExp.jsへ抽出した（結果画面の
+    // 「この一戦で伸びた能力」と共有）。伸ばす→活力を減らす、の順序は従来どおり。
     const raceGradeMul = (ctx && ctx.raceGrade) ? (GRADE_MUL[ctx.raceGrade] || 1) : 1;
-    // v25: 新人時代に恩師の指導を受けている間は、出走経験の伸びにもボーナスがかかる
-    // v28: 「天才肌」は25歳以下の伸びが+15%
-    // 第45弾: 吸収の天才は元々2段階の効果差が無かった（銅も金も一律+25%）。金の値が
-    // 存在しなかったため、他の消耗軽減系（鉄の心肺93→88等）と同程度の上げ幅で暫定的に
-    // 金1.35を置き、銀・虹はtierValueの式でそこから機械的に算出した（要バランス見直し）。
-    const spongeMul = hasAbility(player, "sponge") ? tierValue(1.25, 1.35, badgeTier(player, "sponge")) : 1;
-    const mentorMul = (flags.mentorActive ? 1.15 : 1) * (hasAbility(player, "genius_sp") && player.age <= 25 ? 1.15 : 1)
-      * spongeMul // v37: 吸収の天才＝出走経験の伸び+25%（第45弾で4段階化）
-      * vitMul; // v38(#9 B-2): 活力が低いと出走経験の伸びも鈍る
     const ph = growthPhase(player);
-    raceExpKeys.forEach(k => addAb(player, k, 1.0 * raceGradeMul * mentorMul * Math.max(0.2, ph.gain) * POW[player.growthPow].mul * persMul(player, k), capFor(k)));
-    // v38(#9 B-2): レースで活力を消耗（格上ほど大きい）。走らせすぎると伸びの芯が細る
-    player.vitality = Math.max(0, player.vitality - (5 + (ctx && ctx.raceGrade ? ctx.raceGrade : 1) * 2));
+    const { deltas, vitalityLoss } = raceExpDeltas(player, {
+      raceExpKeys: (ctx && ctx.raceExpKeys) || [], raceGrade: ctx && ctx.raceGrade, flags,
+      intensity: ctx && ctx.intensity, betSuccess: ctx && ctx.betSuccess, capFor,
+      intensityTables: { growthMul: INTENSITY_GROWTH_MUL, vit: INTENSITY_VIT },
+    });
+    Object.keys(deltas).forEach(k => { player[k] += deltas[k]; });
+    player.vitality = Math.max(0, player.vitality - vitalityLoss);
     // v29: メンタルは「大舞台の経験」で育つ。格上のレースほど大きく伸びる
     growSub(player, "mental", 0.35 * raceGradeMul * Math.max(0.25, ph.gain));
     // v25: 雨天レースは悪天候巧者を持たない選手に落車リスク（疲労急増＋わずかな能力の目減り）を上乗せする
@@ -222,11 +220,14 @@ export function mlAdvanceMonth(s, mode) {
   if (s.plannedSpecial) s = { ...s, plannedSpecial: null };
   // v25: シーズンモードと同様、マイライフでも出走した種目に応じた「出走経験」で能力が伸びるようにする
   // （従来は出走しても疲労とストリークが変化するだけで能力は一切伸びなかった）
-  const raceExpKeys = (mode === "race" && s.result && s.result.course)
-    ? [...new Set(s.result.course.segs.map(seg => SEG_AB[seg.type]))] : [];
+  const raceExpKeys = (mode === "race" && s.result) ? raceExpKeysOf(s.result.course) : [];
   const raceGrade = (mode === "race" && s.resultInfo) ? s.resultInfo.race.grade : null;
   const raceWeather = (mode === "race" && s.resultInfo) ? s.resultInfo.race.weather : null;
-  const ctx = { gear: s.gear, coaches: s.coaches, houseLv: s.houseLv, carLv: s.carLv, flags: s.flags, year: s.year, difficulty: s.difficulty, raceExpKeys, raceGrade, raceWeather, mlState: s };
+  // 第99弾(devlog/wave99.md): 「本気度」の答え合わせ（controllers/mylife/result.jsが
+  // resultInfo.betへ格納）を月次アクションへ引き継ぐ。賭けた段（intensity）は成否によらず
+  // 活力コストに使い、成長のボーナスは成功時（betSuccess）だけ効かせる。
+  const bet = (mode === "race" && s.resultInfo) ? s.resultInfo.bet : null;
+  const ctx = { gear: s.gear, coaches: s.coaches, houseLv: s.houseLv, carLv: s.carLv, flags: s.flags, year: s.year, difficulty: s.difficulty, raceExpKeys, raceGrade, raceWeather, mlState: s, intensity: bet ? bet.level : 0, betSuccess: bet ? bet.success : false };
   // v38(改善:育成の手応え): 月次アクション前の能力・OVR・活力を控えておき、後で「今月の成長」を可視化する
   const _preAb = {}; AB_KEYS.forEach(k => { _preAb[k] = s.player[k] || 0; });
   const _preSub = { accel: s.player.accel || 0, mental: s.player.mental || 0 };

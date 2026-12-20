@@ -7,15 +7,17 @@
 // 代わりに残量の小さなバーを添え、鈍っているが押せることを示す。
 import React from "react";
 import { FONT_DOT, RAINBOW_STOPS, T } from "../data/theme.js";
-import { moveEdge } from "../domain/shared/moveEdge.js";
+import { formatStandingTail } from "../domain/shared/raceGroups.js";
+import { moveEdge, LEGS_SPENT_ENERGY } from "../domain/shared/moveEdge.js";
 
 // 「脚の残り」の4段階（十分／やや消耗／苦しい／限界）。LegsBarと選択肢の残量バーの
 // 両方が使うため、ここに1箇所だけ定義する（CLAUDE.md §5・色段階の二重管理を避ける）。
+// 「限界」の境界はLEGS_SPENT_ENERGYと同じ値（moveEdge.js参照・第98弾）。
 function legsTier(energy) {
   const raw = Math.max(-100, Math.min(100, energy ?? 100));
   return raw >= 40 ? { t: "十分", c: T.color.good }
     : raw >= 0 ? { t: "やや消耗", c: T.color.accent }
-      : raw >= -60 ? { t: "苦しい", c: "#e8a13c" }
+      : raw >= LEGS_SPENT_ENERGY ? { t: "苦しい", c: "#e8a13c" }
         : { t: "限界", c: T.color.bad };
 }
 
@@ -120,7 +122,16 @@ export function DecisionCard({ decision, focusName, resimBusy, onChoose }) {
   return (
     <div key={decision.id} style={{ background: T.color.surface, padding: `${T.space.md}px ${T.space.lg}px` }}>
       <div style={{ fontFamily: FONT_DOT, fontSize: T.size.head, color: T.color.accent }}>{decision.title}</div>
-      <div style={{ fontSize: T.size.caption, color: T.color.sub, marginTop: 2, marginBottom: T.space.sm }}>{decision.sub}{focusName ? `　—　${focusName}` : ""}</div>
+      {/* 第103弾#34(devlog/wave103.md): 勝負所カードは毎回同じ補足文の代わりに、その瞬間の順位行（帯と同じ中身・同じ級数）を出す */}
+      {decision.standing ? (
+        <div style={{ display: "flex", alignItems: "baseline", gap: T.space.sm, marginTop: 2, marginBottom: T.space.sm }}>
+          <span style={{ fontFamily: FONT_DOT, fontSize: T.size.head, color: T.color.accent, flex: "none" }}>{decision.standing.rank}位</span>
+          <span style={{ fontFamily: FONT_DOT, fontSize: T.size.caption, color: T.color.sub, flex: "none" }}>/ {decision.standing.field}人</span>
+          <span style={{ fontFamily: FONT_DOT, fontSize: T.size.caption, color: T.color.sub, flex: 1, textAlign: "right" }}>{formatStandingTail(decision.standing)}</span>
+        </div>
+      ) : (
+        <div style={{ fontSize: T.size.caption, color: T.color.sub, marginTop: 2, marginBottom: T.space.sm }}>{decision.sub}{focusName ? `　—　${focusName}` : ""}</div>
+      )}
       <LegsBar energy={decision.energy} />
       <CardRows choices={decision.choices} energy={decision.energy} disabled={resimBusy} onChoose={onChoose} />
       {resimBusy && <div style={{ fontSize: T.size.caption, color: T.color.accent, marginTop: T.space.sm }}>結果を計算しています…</div>}

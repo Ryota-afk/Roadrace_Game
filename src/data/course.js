@@ -47,9 +47,9 @@ export const SEG_COMMENTARY = {
 };
 
 export const FINISH_COMMENTARY = [
-  "🎙 フィニッシュ！歓声が競技場を包む",
-  "🎙 ゴール！長い戦いに決着がついた",
-  "🎙 フィニッシュライン通過！勝者が決まる",
+  "フィニッシュ！歓声が沿道を包む",
+  "ゴール！長い戦いに決着がついた",
+  "フィニッシュライン通過！勝者が決まる",
 ];
 
 export const TEMPLATES = [

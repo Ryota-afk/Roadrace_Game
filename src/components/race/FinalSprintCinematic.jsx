@@ -29,7 +29,7 @@ function riderTagKind(r) {
 // rival/legend/otherは俯瞰マップ側（先頭選手・ライバル・殿堂選手）で使う
 // （演出側は自分/エース/自チームのみ）。legendはユーザー呼称「転生ライバル」＝殿堂選手
 // （引退後に衰えて後年に再登場する歴代選手）。ライバルと紛らわしくないよう同じ赤系だが
-// 別トーン＋🏛アイコンで区別する。
+// 別トーンの縁取り色で区別する（第101弾でアイコン（🏛等）は撤去・devlog/wave101.md副産物2）。
 const RIDER_TAG_STYLE = {
   selfAce: { fill: "#27d3ff", border: "#ffd23c", text: "#0c2430" },
   self: { fill: "#0E0E10", border: "#27d3ff", text: "#27d3ff" },
@@ -49,10 +49,6 @@ export function mapTagKind(r) {
   if (r.isMyTeam) return "mate";
   return "other";
 }
-// タグ内の名前に添える小アイコン（自分=🚴／ライバル=🔥／殿堂選手=🏛／自チームエース=★）。
-export function riderTagIcon(kind) {
-  return kind === "self" || kind === "selfAce" ? "🚴" : kind === "rival" ? "🔥" : kind === "legend" ? "🏛" : kind === "ace" ? "★" : "";
-}
 // x,y: 選手本体の基準点。dx,dy: タグの中心をどれだけずらすか（斜め上方向を想定）。
 // scaleでキャンバスのサイズ差（演出=340幅／マップ=660幅）を吸収する。
 export function RiderNameTag({ x, y, dx, dy, kind, label, scale = 1 }) {
@@ -69,7 +65,12 @@ export function RiderNameTag({ x, y, dx, dy, kind, label, scale = 1 }) {
   );
 }
 
-export function FinalSprintCinematic({ contenders }) {
+// 第103弾(devlog/wave103.md): 演出（接近t1＋通過t2）が終わってからの余韻。これを過ぎたらonDoneで本体へ知らせ、
+// 演出後に何も起きないまま待たされないようにする。
+const CINE_HOLD_SEC = 1.5;
+
+export function FinalSprintCinematic({ contenders, onDone, bestRank = 1 }) {
+  const doneRef = useRef(false); // onDoneは1回だけ呼ぶ
   const [now, setNow] = useState(() => performance.now());
   const startRef = useRef(performance.now());
   const camRef = useRef(null); // v39.6: 追走カメラの平滑化用（先頭交代時のカメラ移動をなめらかに）
@@ -117,6 +118,10 @@ export function FinalSprintCinematic({ contenders }) {
   const exitVt = spanGap * COMPRESS + 6.5 * CINE_STRETCH;
   const t1 = (close ? 6.2 : 5.2) * CINE_STRETCH, t2 = 1.9 * CINE_STRETCH;
   const el = (now - startRef.current) / 1000;
+  // 描画中に親のstateへ触らないようeffectで通知する（t1/t2はこのレンダーと同じ値）
+  useEffect(() => {
+    if (onDone && !doneRef.current && el >= t1 + t2 + CINE_HOLD_SEC) { doneRef.current = true; onDone(); }
+  });
   let vt, approaching;
   if (el <= t1) {
     const u = el / t1;
@@ -210,7 +215,12 @@ export function FinalSprintCinematic({ contenders }) {
   // wの降順（ゴールに近い順）で並べ、色スウォッチ＋名前で「どの色のジャージが誰か」を
   // 常に確認できるようにした。場所を取りすぎないよう上位6名＋自分の行（7位以下のときだけ）
   // に絞る。
-  const standings = [...withW].sort((a, b) => b.w - a.w).map((o, i) => ({ ...o, rank: i + 1 }));
+  // 第103弾(devlog/wave103.md B): 並びは走行中のw順のまま、番号だけ実際の着順に差し替える。
+  // i番目のチップに「着順の昇順のi番目」を振る＝走行中は位置への番号（誰が何位かを先にばらさない）、
+  // ゴール時点の並び＝着順なので最後は正しい番号になる。rankが無い旧データはi+1。
+  const hasRealRanks = contenders.every(c => Number.isFinite(c.rank));
+  const ranksAsc = hasRealRanks ? contenders.map(c => c.rank).sort((a, b) => a - b) : null;
+  const standings = [...withW].sort((a, b) => b.w - a.w).map((o, i) => ({ ...o, rank: ranksAsc ? ranksAsc[i] : i + 1 }));
   const playerIdx = standings.findIndex(o => o.c.isPlayer);
   const standingsShown = (playerIdx >= 0 && playerIdx >= 6) ? [...standings.slice(0, 6), standings[playerIdx]] : standings.slice(0, 6);
   return (
@@ -259,12 +269,12 @@ export function FinalSprintCinematic({ contenders }) {
           const dy = -24 - riderHash01(r.c.id, 43) * 9;
           const kind = riderTagKind(r.c);
           return <RiderNameTag key={"tag" + r.c.id} x={r.x} y={r.y - 9} dx={dx} dy={dy}
-            kind={kind} label={riderTagIcon(kind) + r.c.name.split(" ")[0]} />;
+            kind={kind} label={r.c.name.split(" ")[0]} />;
         })}
       </svg>
       {fade > 0.01 && <div style={{ position: "absolute", inset: 0, background: "#000", opacity: fade, borderRadius: 8, pointerEvents: "none" }} />}
       <div style={{ fontSize: 10.5, color: T.color.sub, textAlign: "center", marginTop: 4 }}>
-        {soloWin ? "独走フィニッシュ" : n > 1 ? (bunch ? `大集団のゴールスプリント（${n}名）` : "ゴールスプリント") : "単独ゴール"}{close && approaching ? " — スロー再生" : ""}
+        {bestRank > 1 ? (n > 1 ? `${bestRank}位争い（${n}名）` : "単独ゴール") : soloWin ? "独走フィニッシュ" : n > 1 ? (bunch ? `大集団のゴールスプリント（${n}名）` : "ゴールスプリント") : "単独ゴール"}{close && approaching ? " — スロー再生" : ""}
       </div>
       {/* Wave H-4（判断④）: リアルタイム順位表。色スウォッチが画面内の各選手のジャージ色と
           対応する。自分は水色枠、エースは★で強調（画面上のマーカーと共通）。 */}
