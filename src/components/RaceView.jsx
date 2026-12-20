@@ -22,7 +22,7 @@ import {
   MAP_BLEED, MAP_PAD, MAP_W, MAX_VIEW_FRAC, MIN_VIEW_FRAC, PACK_BIAS_EASE, PACK_ELONG_EASE, PACK_LEN_BASE,
   PACK_LEN_PER_MEMBER, PACK_MAX_MEMBERS_FOR_SCALE, PACK_TILT_MAX_RAD, PACK_WANDER_FREQ_X, PACK_WANDER_FREQ_Y,
   PACK_WIDTH_BASE, PACK_WIDTH_PER_MEMBER, SIDE_H, SPRINT_CONTENDER_GAP_SEC, SPRINT_MAX_CONTENDERS,
-  PRE_FINAL_PLAYBACK, SPRINT_MIN_VIEW_FRAC, TOP_H, VIEW_LEAD_BIAS, buildSidePath, buildTopPath, mapX,
+  PRE_FINAL_PLAYBACK, SPRINT_MIN_VIEW_FRAC, SPRINT_SLOW_KM, TOP_H, VIEW_LEAD_BIAS, buildSidePath, buildTopPath, mapX,
 } from "./race/raceViewConstants.js";
 import { FinalSprintCinematic, RiderNameTag, mapTagKind } from "./race/FinalSprintCinematic.jsx";
 
@@ -82,6 +82,9 @@ export function RaceView({ sim, onFinish }) {
   const rtRef = useRef(0);
   const totalRef = useRef(1);
   const finalSegRef = useRef(false);
+  // 第103弾#41(devlog/wave103.md): スローとラストスパート実況の印。finalSegRef(最終区間に入った)とは別に、
+  // 「先頭の残りがSPRINT_SLOW_KM以下」になった時点で立てる。finalSegRefの意味は変えない。
+  const sprintZoneRef = useRef(false);
   const cinematicRef = useRef(false);
   const cameraFramingRef = useRef(null); // v14.13: 直近のカメラ枠決めで実際に映していた選手集団（シネマティックの対象選手選定に再利用）
   const [launching, setLaunching] = useState(false); // v12（簡易リードアウト演出）：エース発射の光るリング表示フラグ
@@ -319,8 +322,8 @@ export function RaceView({ sim, onFinish }) {
         const zoomT = Math.max(0, Math.min(1, (0.20 - spanNow) / (0.20 - SPRINT_MIN_VIEW_FRAC)));
         const zoomSlow = 1 - 0.76 * zoomT;
         const beatSlow = beatRef.current.until > now ? beatRef.current.slow : 1;
-        // 第103弾: ズーム連動スローは最終区間に入ってからだけ使い、それ以前は一定の0.5倍で流す
-        const baseSlow = finalSegRef.current ? zoomSlow : PRE_FINAL_PLAYBACK;
+        // 第103弾#41: ズーム連動スローは残りSPRINT_SLOW_KM以下になってからだけ使い、それ以前は一定の0.5倍で流す
+        const baseSlow = sprintZoneRef.current ? zoomSlow : PRE_FINAL_PLAYBACK;
         const slowFactor = Math.min(baseSlow, beatSlow);
         clock = Math.min(PLAY_DUR, clock + dt * speedRef.current * slowFactor);
       }
@@ -489,6 +492,7 @@ export function RaceView({ sim, onFinish }) {
       // MAX_TICKS到達により、山岳など遅いレースでは選手の位置が実際には最終区間まで
       // 到達しないままfinishTimeが外挿で確定してしまうことがあり、位置ベースの判定だけでは
       // 山岳ゴール等で最終区間演出が一度も発火しない不具合があったための対策
+      let timeRescueFinal = false; // 第103弾#41: 時間ベースの救済で最終区間に入ったフレームか
       if (!finalSegRef.current) {
         const posBasedFinal = riders.some(r => course.segTypeAt(r.frac * course.length).idx >= course.finalIdx);
         const winnerFinishTime = Math.min(...riders.map(r => r.e.finishTime));
@@ -496,9 +500,17 @@ export function RaceView({ sim, onFinish }) {
         const anyInFinal = posBasedFinal || timeBasedFinal;
         if (anyInFinal) {
           finalSegRef.current = true; setFinalSeg(true);
-          // v11: 最終区間突入をはっきり体感できるよう、切り替わりの瞬間にバナー表示する
-          liveRef.current = { text: "ラストスパート突入！", until: now + 3000 };
+          // 第103弾#41: 実況「ラストスパート突入！」は最終区間突入ではなく、下のsprintZoneRefが立つ瞬間に出す
+          if (!posBasedFinal && timeBasedFinal) timeRescueFinal = true;
         }
+      }
+      // 第103弾#41(devlog/wave103.md): スロー再生とラストスパート実況の開始点。最終区間がコース比20%超の
+      // レース(最終区間20km)でも、先頭の残りがSPRINT_SLOW_KM以下になってからスローにする。毎フレーム判定し、
+      // 一度立てたら戻さない。位置が最終区間に届かない遅いレース(時間ベース救済)は従来どおり突入時点から。
+      if (!sprintZoneRef.current && finalSegRef.current
+          && (timeRescueFinal || totalKm <= 0 || (1 - leadFrac) * totalKm <= SPRINT_SLOW_KM)) {
+        sprintZoneRef.current = true;
+        liveRef.current = { text: "ラストスパート突入！", until: now + 3000 };
       }
       // v12: シネマティックへの切り替えは最終区間突入よりさらに後（ゴール直前）に遅らせる。
       // 同時に発火させると、通常の俯瞰マップで見えるリードアウト演出（牽引線・エース発射）が

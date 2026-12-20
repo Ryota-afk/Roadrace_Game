@@ -122,6 +122,9 @@ export const SPRINT_MAX_CONTENDERS = 22;     // 演出に登場させる選手�
 
 export function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
 
-// 第103弾(devlog/wave103.md): 最終区間より前の再生倍率。ズーム連動スローはカメラの寄りだけで
+// 第103弾(devlog/wave103.md): 残りSPRINT_SLOW_KMより前の再生倍率。ズーム連動スローはカメラの寄りだけで
 // 決まりレース段階を見ないため、集団がまとまっているだけで序盤から0.31倍前後になっていた。
 export const PRE_FINAL_PLAYBACK = 0.5;
+// 第103弾#41(devlog/wave103.md): ズーム連動スローとラストスパート実況を始める「先頭の残り距離(km)」。
+// 最終区間はテンプレート上4kmか20kmで、典型的なレースは4km＝この値なら典型的なレースのテンポは変わらない。
+export const SPRINT_SLOW_KM = 4;
