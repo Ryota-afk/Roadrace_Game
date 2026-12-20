@@ -69,7 +69,7 @@ export function RiderNameTag({ x, y, dx, dy, kind, label, scale = 1 }) {
 // 演出後に何も起きないまま待たされないようにする。
 const CINE_HOLD_SEC = 1.5;
 
-export function FinalSprintCinematic({ contenders, onDone }) {
+export function FinalSprintCinematic({ contenders, onDone, bestRank = 1 }) {
   const doneRef = useRef(false); // onDoneは1回だけ呼ぶ
   const [now, setNow] = useState(() => performance.now());
   const startRef = useRef(performance.now());
@@ -215,7 +215,12 @@ export function FinalSprintCinematic({ contenders, onDone }) {
   // wの降順（ゴールに近い順）で並べ、色スウォッチ＋名前で「どの色のジャージが誰か」を
   // 常に確認できるようにした。場所を取りすぎないよう上位6名＋自分の行（7位以下のときだけ）
   // に絞る。
-  const standings = [...withW].sort((a, b) => b.w - a.w).map((o, i) => ({ ...o, rank: i + 1 }));
+  // 第103弾(devlog/wave103.md B): 並びは走行中のw順のまま、番号だけ実際の着順に差し替える。
+  // i番目のチップに「着順の昇順のi番目」を振る＝走行中は位置への番号（誰が何位かを先にばらさない）、
+  // ゴール時点の並び＝着順なので最後は正しい番号になる。rankが無い旧データはi+1。
+  const hasRealRanks = contenders.every(c => Number.isFinite(c.rank));
+  const ranksAsc = hasRealRanks ? contenders.map(c => c.rank).sort((a, b) => a - b) : null;
+  const standings = [...withW].sort((a, b) => b.w - a.w).map((o, i) => ({ ...o, rank: ranksAsc ? ranksAsc[i] : i + 1 }));
   const playerIdx = standings.findIndex(o => o.c.isPlayer);
   const standingsShown = (playerIdx >= 0 && playerIdx >= 6) ? [...standings.slice(0, 6), standings[playerIdx]] : standings.slice(0, 6);
   return (
@@ -269,7 +274,7 @@ export function FinalSprintCinematic({ contenders, onDone }) {
       </svg>
       {fade > 0.01 && <div style={{ position: "absolute", inset: 0, background: "#000", opacity: fade, borderRadius: 8, pointerEvents: "none" }} />}
       <div style={{ fontSize: 10.5, color: T.color.sub, textAlign: "center", marginTop: 4 }}>
-        {soloWin ? "独走フィニッシュ" : n > 1 ? (bunch ? `大集団のゴールスプリント（${n}名）` : "ゴールスプリント") : "単独ゴール"}{close && approaching ? " — スロー再生" : ""}
+        {bestRank > 1 ? (n > 1 ? `${bestRank}位争い（${n}名）` : "単独ゴール") : soloWin ? "独走フィニッシュ" : n > 1 ? (bunch ? `大集団のゴールスプリント（${n}名）` : "ゴールスプリント") : "単独ゴール"}{close && approaching ? " — スロー再生" : ""}
       </div>
       {/* Wave H-4（判断④）: リアルタイム順位表。色スウォッチが画面内の各選手のジャージ色と
           対応する。自分は水色枠、エースは★で強調（画面上のマーカーと共通）。 */}

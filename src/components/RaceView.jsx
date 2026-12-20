@@ -533,6 +533,7 @@ export function RaceView({ sim, onFinish }) {
           const pool = [...camGroup, ...nearBunch];
           const sortedByFinish = [...pool].sort((a, b) => a.e.finishTime - b.e.finishTime);
           const winnerTime = sortedByFinish[0].e.finishTime;
+          const raceWinnerTime = winnerFinishTime; // 第103弾: 全選手中の本当の優勝者のタイム
           // v39.7(演出): スプリントの駆け引きを可視化するため、各選手の「動き方」を数値化する。
           // kick>0＝後方から伸びる差し脚（ごぼう抜き）、kick<0＝先行して垂れるリードアウト/アシスト、
           // ≒0＝淡々。逃げ切り(単独で大きく先行)は別途 render 側で検出して独走に見せる。
@@ -542,7 +543,10 @@ export function RaceView({ sim, onFinish }) {
             if (r.e.isAssisting || r.e.leadoutFor != null) kick = -0.9;
             else if (hasAbility(r.e, "finisher") || hasAbility(r.e, "kicker")) kick = 1;
             else kick = Math.max(-0.5, Math.min(0.9, (sp - 72) / 24));
-            return { id: r.e.id, name: r.e.name, color: r.color, isAce: r.e.isAce, isPlayer: isAvatar(r.e), isMyTeam: r.e.team === "PLAYER", gapSec: r.e.finishTime - winnerTime, kick };
+            return { id: r.e.id, name: r.e.name, color: r.color, isAce: r.e.isAce, isPlayer: isAvatar(r.e), isMyTeam: r.e.team === "PLAYER", gapSec: r.e.finishTime - winnerTime, kick,
+              // 第103弾(devlog/wave103.md B): 表示用の「実際の着順」と「本当の優勝者との差」。
+              // gapSecは演出内の最初のゴール者基準でアニメーション専用（変更しない）。
+              rank: r.e.rank, raceGap: r.e.finishTime - raceWinnerTime };
           };
           let contenders = sortedByFinish
             .filter(r => r.e.finishTime - winnerTime < SPRINT_CONTENDER_GAP_SEC)
@@ -556,7 +560,14 @@ export function RaceView({ sim, onFinish }) {
             const me = riders.find(r => isAvatar(r.e));
             if (me) contenders = [...contenders, toContender(me)];
           }
-          setCinematic({ contenders });
+          // 第103弾(devlog/wave103.md B): 映している争いが実際の何位争いか。1より大きければ
+          // 先頭はすでにゴール済みなので、番号・見出し・実況を実際の着順に合わせる。
+          const ranks = contenders.map(c => c.rank).filter(x => Number.isFinite(x));
+          const bestRank = ranks.length > 0 ? Math.min(...ranks) : 1;
+          if (bestRank > 1) {
+            liveRef.current = { text: `先頭はすでにゴール。${bestRank}位争いのスプリント`, until: now + 13000 };
+          }
+          setCinematic({ contenders, bestRank });
         }
       }
       setRidersUi(riders.map(r => ({
@@ -708,11 +719,13 @@ export function RaceView({ sim, onFinish }) {
               そちらへ丸ごと差し替える（シミュレーション・順位表ロジック自体には手を入れない）。 */}
           {(cinematic
             ? [...cinematic.contenders].sort((a, b) => a.gapSec - b.gapSec).slice(0, 5)
-                .map(c => ({ name: c.name, isPlayer: c.isPlayer, team: c.isMyTeam ? "PLAYER" : undefined, gap: c.gapSec }))
+                // 第103弾(devlog/wave103.md B): 並びは従来どおりgapSec順、番号と差は実際の着順・優勝者との差
+                .map(c => ({ name: c.name, isPlayer: c.isPlayer, team: c.isMyTeam ? "PLAYER" : undefined,
+                  gap: Number.isFinite(c.raceGap) ? c.raceGap : c.gapSec, rank: Number.isFinite(c.rank) ? c.rank : undefined }))
             : hud.top
           ).map((r, i) => (
             <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: T.space.sm, fontSize: T.size.caption }}>
-              <span style={{ color: r.isPlayer ? T.color.accent : (r.team === "PLAYER" ? "#bfe3ff" : T.color.text) }}>{i + 1}. {r.name}</span>
+              <span style={{ color: r.isPlayer ? T.color.accent : (r.team === "PLAYER" ? "#bfe3ff" : T.color.text) }}>{r.rank ?? i + 1}. {r.name}</span>
               <span style={{ fontFamily: FONT_DOT, color: r.isPlayer ? T.color.accent : T.color.sub }}>{fmtGap(r.gap)}</span>
             </div>
           ))}
@@ -745,8 +758,10 @@ export function RaceView({ sim, onFinish }) {
       )}
       {cinematic ? (
         <div>
-          <div style={{ fontSize: T.size.caption, color: T.color.bad }}>{cinematic.contenders.length > 1 ? (cinematic.contenders.length >= 10 ? "大集団のゴールスプリント — 最終直線" : "ゴールスプリント — 最終直線") : "単独ゴール — 最終直線"}</div>
-          <FinalSprintCinematic contenders={cinematic.contenders} onDone={onCineDone} />
+          <div style={{ fontSize: T.size.caption, color: T.color.bad }}>{cinematic.bestRank > 1
+            ? (cinematic.contenders.length > 1 ? `${cinematic.bestRank}位争い — 最終直線` : "単独ゴール — 最終直線")
+            : cinematic.contenders.length > 1 ? (cinematic.contenders.length >= 10 ? "大集団のゴールスプリント — 最終直線" : "ゴールスプリント — 最終直線") : "単独ゴール — 最終直線"}</div>
+          <FinalSprintCinematic contenders={cinematic.contenders} bestRank={cinematic.bestRank} onDone={onCineDone} />
         </div>
       ) : (
         <>
