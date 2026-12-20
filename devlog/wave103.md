@@ -508,3 +508,60 @@ Sonnetのサブエージェントが実装、Opusがレビュー・実機確認�
 | 1位 | 「先頭」（＋集団があれば「　{集団}内」。独走は「独走中」）——帯と同じ規則 |
 | 集団が1つ（`myGroupLabel`がnull） | 集団名を出さない |
 | シーズンモード | 変更なし（現状の補足行のまま） |
+
+## 決定（ユーザー選択）
+
+- 見せ方：**案A（補足行を順位に）**
+- 選択肢の説明文：⚠️**出さない**。ユーザー「キモい無駄な文出すなマジで。ゲームデザインを損ねるしAI臭過ぎます。
+  今後も言語道断。」→ CLAUDE.md §7とTODO「やらないと決めたこと」に恒久ルールとして明記。推薦したのは誤り
+- 対象：**勝負所カードだけ**
+
+副産物：第102弾で追加したTODO #39（builder方策のA3違反）は、第94弾で結論済みの#29-e（極端な貪欲方策
+だから起きる・コード対応不要）と同じ現象の重複登録だったため削除した。
+
+## 実装仕様（#34）
+
+対象：`src/domain/shared/raceGroups.js`・`src/components/RaceView.jsx`・`src/components/DecisionCard.jsx`。
+sim・`raceDecisions.js`・選択肢の中身には触れない。
+
+### 1. 順位の計算を純関数へ抽出（帯とカードで同じ計算を2か所に書かない・§5）
+
+`raceGroups.js`に追加：
+
+```js
+// riders: RaceViewのriders（frac・gid・eを持つ）、isMe: (entrant) => boolean、rt: 経過秒
+// → { rank, field, gap, done, groupLabel } または null（自分がいない）
+export function computeMyStanding(riders, isMe, rt)
+// → 「先頭と +0:06　ペロトン内」／「先頭　逃げ集団内」／「先頭　独走中」／「ゴール」
+export function formatStandingTail(standing)
+```
+
+中身は`RaceView.jsx`のHUD計算（`sorted`をfrac降順、`leadFracNow = sorted[0].frac || 1e-6`、
+`paceFracPerSec = leadFracNow / Math.max(1, rt)`、`myIdx`・`myGap`・`myDone`・`groupLabelFor`）と、
+帯の右側の文字列（ゴール／先頭＋集団／先頭と{fmtGap}＋集団、独走は「中」それ以外は「内」）を
+**そのまま**移す。`field = riders.length`。`fmtGap`は`core/core.js`から。HUDと帯はこの2関数を使うよう
+書き換える（表示は1文字も変えない）。
+
+### 2. 勝負所カードに順位を渡す（`RaceView.jsx`）
+
+カードを出す瞬間（`decisions.find(...)`で`d`が決まり`decisionRef.current`を作るところ）で、
+`d.kind === "finale" && hasAvatar`のときだけ`standing: computeMyStanding(riders, r => isAvatar(r), rt)`
+を判断オブジェクトに入れる（その瞬間の値を固定。カード表示中は時計が止まっている）。
+帯は`!decision`のときだけ出す（カード表示中は隠す）。
+
+### 3. カードの補足行（`DecisionCard.jsx`）
+
+`decision.standing`があるとき、補足行（`{decision.sub}　—　{focusName}`）の代わりに1行：
+
+- 左：`{rank}位`（`FONT_DOT`・`T.size.head`・`T.color.accent`）＋` / {field}人`（`FONT_DOT`・caption・sub）
+- 右寄せ：`formatStandingTail(standing)`（`FONT_DOT`・caption・sub）
+- 帯と同じ並び・同じ級数（帯は`あなた`のラベルを持つが、カード内では付けない）
+- 上下の余白は現在の補足行と同じ（`marginTop: 2, marginBottom: T.space.sm`）
+
+`standing`が無いとき（他のカード・シーズンモード）は現状のまま。選択肢のボタン・脚の残り・縁の色は変えない。
+⚠️**説明文（`choice.desc`）は表示しない**（`title`属性は現状のまま触らない）。
+
+### 検証（Opusが行う）
+
+実機で勝負所カードの瞬間を撮影：カード内の順位行がカードを出す直前の帯の値と一致すること、帯が隠れること、
+他のカード（中盤など）は補足行のまま変わらないこと。HUDと帯の表示が抽出前と同じであること。
