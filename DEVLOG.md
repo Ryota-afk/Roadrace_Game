@@ -34,9 +34,12 @@
 > `index.html`を更新しないため、ビルドが通っても配信物は古いままになる。
 > **必ず`npm run build`**（＝`vite build && cp dist/index.html index.html`）を使い、
 > 成果物の`index.html`も一緒にコミットする。
-> ⚠️**さらに配信ブランチは`master`**。作業ブランチへpushしただけでは反映されない。
-> 実機で確認してもらう前に「`master`へマージ済みか」「`index.html`を再生成済みか」の
-> 2点を必ず確認すること。実際に第41弾〜第67弾の26弾分がこの2点の抜けで未反映だった。
+> ⚠️**配信ブランチはPagesの設定次第で変わる**（2026-07は`master`、2026-12の第103弾時点では
+> 作業ブランチ`claude/roadrace-v9-continuation-k4gspm`から配信されていた）。思い込まずに
+> `gh api "repos/Ryota-afk/Roadrace_Game/actions/runs?per_page=5"`で「pages build and deployment」の
+> `head_branch`と`conclusion`を見て確認すること。公開アドレスは`https://ryota-afk.github.io/Roadrace_Game/`。
+> 実機で確認してもらう前に「配信ブランチへ反映済みか」「`index.html`を再生成済みか」の2点を必ず確認する。
+> 実際に第41弾〜第67弾の26弾分がこの2点の抜けで未反映だった。
 
 ---
 
