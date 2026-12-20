@@ -121,3 +121,7 @@ export const SPRINT_CONTENDER_GAP_SEC = 30;  // この秒差以内の選手を�
 export const SPRINT_MAX_CONTENDERS = 22;     // 演出に登場させる選手数の上限（集団スプリントを"団子"に見せるため拡大）
 
 export function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+
+// 第103弾(devlog/wave103.md): 最終区間より前の再生倍率。ズーム連動スローはカメラの寄りだけで
+// 決まりレース段階を見ないため、集団がまとまっているだけで序盤から0.31倍前後になっていた。
+export const PRE_FINAL_PLAYBACK = 0.5;

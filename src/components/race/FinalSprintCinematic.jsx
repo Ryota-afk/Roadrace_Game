@@ -65,7 +65,12 @@ export function RiderNameTag({ x, y, dx, dy, kind, label, scale = 1 }) {
   );
 }
 
-export function FinalSprintCinematic({ contenders }) {
+// 第103弾(devlog/wave103.md): 演出（接近t1＋通過t2）が終わってからの余韻。これを過ぎたらonDoneで本体へ知らせ、
+// 演出後に何も起きないまま待たされないようにする。
+const CINE_HOLD_SEC = 1.5;
+
+export function FinalSprintCinematic({ contenders, onDone }) {
+  const doneRef = useRef(false); // onDoneは1回だけ呼ぶ
   const [now, setNow] = useState(() => performance.now());
   const startRef = useRef(performance.now());
   const camRef = useRef(null); // v39.6: 追走カメラの平滑化用（先頭交代時のカメラ移動をなめらかに）
@@ -113,6 +118,10 @@ export function FinalSprintCinematic({ contenders }) {
   const exitVt = spanGap * COMPRESS + 6.5 * CINE_STRETCH;
   const t1 = (close ? 6.2 : 5.2) * CINE_STRETCH, t2 = 1.9 * CINE_STRETCH;
   const el = (now - startRef.current) / 1000;
+  // 描画中に親のstateへ触らないようeffectで通知する（t1/t2はこのレンダーと同じ値）
+  useEffect(() => {
+    if (onDone && !doneRef.current && el >= t1 + t2 + CINE_HOLD_SEC) { doneRef.current = true; onDone(); }
+  });
   let vt, approaching;
   if (el <= t1) {
     const u = el / t1;

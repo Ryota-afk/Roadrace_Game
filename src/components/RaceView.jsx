@@ -22,7 +22,7 @@ import {
   MAP_BLEED, MAP_PAD, MAP_W, MAX_VIEW_FRAC, MIN_VIEW_FRAC, PACK_BIAS_EASE, PACK_ELONG_EASE, PACK_LEN_BASE,
   PACK_LEN_PER_MEMBER, PACK_MAX_MEMBERS_FOR_SCALE, PACK_TILT_MAX_RAD, PACK_WANDER_FREQ_X, PACK_WANDER_FREQ_Y,
   PACK_WIDTH_BASE, PACK_WIDTH_PER_MEMBER, SIDE_H, SPRINT_CONTENDER_GAP_SEC, SPRINT_MAX_CONTENDERS,
-  SPRINT_MIN_VIEW_FRAC, TOP_H, VIEW_LEAD_BIAS, buildSidePath, buildTopPath, mapX,
+  PRE_FINAL_PLAYBACK, SPRINT_MIN_VIEW_FRAC, TOP_H, VIEW_LEAD_BIAS, buildSidePath, buildTopPath, mapX,
 } from "./race/raceViewConstants.js";
 import { FinalSprintCinematic, RiderNameTag, mapTagKind } from "./race/FinalSprintCinematic.jsx";
 
@@ -77,6 +77,7 @@ export function RaceView({ sim, onFinish }) {
   const speedRef = useRef(lastRaceSpeed);
   const [speedUi, setSpeedUi] = useState(lastRaceSpeed);
   const skipRef = useRef(false);
+  const cineDoneRef = useRef(false); // 第103弾: ゴール前演出が終わったら本体の時計をPLAY_DURへ進めて結果へ進む
   const tickRef = useRef(null);
   const rtRef = useRef(0);
   const totalRef = useRef(1);
@@ -89,9 +90,13 @@ export function RaceView({ sim, onFinish }) {
   // v39.3(演出): ドラマの山場(beat)＝一時的にスロー＋当該選手へズームして「決定的瞬間」を強調する。
   // until までの間 slow を clock 進行に掛け、focusId があればカメラをその選手の集団へ寄せる。
   const beatRef = useRef({ until: 0, slow: 1, focusId: null });
-  const flammeRef = useRef(false); // 「残り1km（フラムルージュ）」の一度きり演出フラグ
+  const flammeRef = useRef(false); // フラムルージュ（最終区間手前）の一度きり演出フラグ
   const PLAY_DUR = 56;  // v39.11: 展開（先頭交代・逃げ・判断の効果）を見やすくするため再生を長めに
   const course = sim.course;
+  // 第103弾: フラムルージュ実況の「残りNkm」用。周回コースもsegsに展開済みなので総距離は区間距離の和。
+  const totalKm = useMemo(() => course.segs.reduce((a, s) => a + (s.dist || 0), 0), [course]);
+  // 第103弾: ゴール前演出の終了（＋余韻）を本体へ知らせる。次のtickでclockがPLAY_DURになり結果へ進む。
+  const onCineDone = () => { cineDoneRef.current = true; if (tickRef.current) tickRef.current(); };
   // v39.3(演出): 実況ラインのバリエーション。区間・展開ごとに複数から決定的/準ランダムに選ぶ。
   const flammeFrac = (course.cumFrac && course.finalIdx > 0) ? Math.max(0.5, course.cumFrac[course.finalIdx - 1] - 0.045) : 0.9;
 
@@ -305,7 +310,7 @@ export function RaceView({ sim, onFinish }) {
       const dt = Math.min(0.05, (now - prev) / 1000);
       prev = now;
       let clock = clockRef.current;
-      if (skipRef.current) clock = PLAY_DUR;
+      if (skipRef.current || cineDoneRef.current) clock = PLAY_DUR;
       else {
         // v39.10(演出): ズームインとスロー再生をセットに。カメラが寄る（spanが小さい）ほど再生を遅く
         // する＝ズームインが緩やかに進むにつれてスローも徐々に効き、ゴール前がドラマチックに。山場(beat)も併用。
@@ -314,7 +319,9 @@ export function RaceView({ sim, onFinish }) {
         const zoomT = Math.max(0, Math.min(1, (0.20 - spanNow) / (0.20 - SPRINT_MIN_VIEW_FRAC)));
         const zoomSlow = 1 - 0.76 * zoomT;
         const beatSlow = beatRef.current.until > now ? beatRef.current.slow : 1;
-        const slowFactor = Math.min(zoomSlow, beatSlow);
+        // 第103弾: ズーム連動スローは最終区間に入ってからだけ使い、それ以前は一定の0.5倍で流す
+        const baseSlow = finalSegRef.current ? zoomSlow : PRE_FINAL_PLAYBACK;
+        const slowFactor = Math.min(baseSlow, beatSlow);
         clock = Math.min(PLAY_DUR, clock + dt * speedRef.current * slowFactor);
       }
       clockRef.current = clock;
@@ -407,7 +414,6 @@ export function RaceView({ sim, onFinish }) {
             if (camModeRef.current !== "lead") {
               camModeRef.current = "lead";
               setCamMode("lead");
-              liveRef.current = { text: "フィーチャー選手がゴール、先頭集団表示に切替", until: performance.now() + 3000 };
             }
           } else {
             const sameGroup = riders.filter(r => r.gid === focus.gid);
@@ -469,12 +475,14 @@ export function RaceView({ sim, onFinish }) {
         setCam({ start: ns, end: ne });
         cameraFramingRef.current = framing;
       }
-      // v39.3(演出): フラムルージュ（残り1km相当）。最終区間の少し手前で一度だけ、スロー＋
+      // v39.3(演出): フラムルージュ。最終区間の少し手前で一度だけ、スロー＋
       // バナーで「勝負が動く直前」の緊張を作る。先頭が flammeFrac を越えた瞬間に発火。
+      // 第103弾: 実況の「残りNkm」は実コース総距離から算出（固定の1kmと言い切らない）。
       if (!flammeRef.current && !finalSegRef.current && leadFrac >= flammeFrac) {
         flammeRef.current = true;
         beatRef.current = { until: now + 2800, slow: 0.38, focusId: null };
-        liveRef.current = { text: "フラムルージュ！残り1km、いよいよ勝負が動く", until: now + 2800 };
+        const remainKm = Math.max(1, Math.round((1 - leadFrac) * totalKm));
+        liveRef.current = { text: totalKm > 0 ? `残り${remainKm}km、いよいよ勝負が動く` : "いよいよ勝負が動く", until: now + 2800 };
       }
       // 最終区間突入判定
       // v12: 位置ベース（最終区間に実際に入ったか）に加えて時間ベースの判定もOR条件で追加。
@@ -489,7 +497,7 @@ export function RaceView({ sim, onFinish }) {
         if (anyInFinal) {
           finalSegRef.current = true; setFinalSeg(true);
           // v11: 最終区間突入をはっきり体感できるよう、切り替わりの瞬間にバナー表示する
-          liveRef.current = { text: "ラストスパート突入！カメラをズームして追跡します", until: now + 3000 };
+          liveRef.current = { text: "ラストスパート突入！", until: now + 3000 };
         }
       }
       // v12: シネマティックへの切り替えは最終区間突入よりさらに後（ゴール直前）に遅らせる。
@@ -738,7 +746,7 @@ export function RaceView({ sim, onFinish }) {
       {cinematic ? (
         <div>
           <div style={{ fontSize: T.size.caption, color: T.color.bad }}>{cinematic.contenders.length > 1 ? (cinematic.contenders.length >= 10 ? "大集団のゴールスプリント — 最終直線" : "ゴールスプリント — 最終直線") : "単独ゴール — 最終直線"}</div>
-          <FinalSprintCinematic contenders={cinematic.contenders} />
+          <FinalSprintCinematic contenders={cinematic.contenders} onDone={onCineDone} />
         </div>
       ) : (
         <>
